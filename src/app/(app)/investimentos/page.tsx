@@ -61,6 +61,7 @@ export default function InvestmentsPage() {
     addInvestmentEntry,
     deleteInvestmentEntry,
     batchImportInvestments,
+    syncInvestmentsFromImport,
     batchImportDividends
   } = useInvestments();
 
@@ -111,6 +112,7 @@ export default function InvestmentsPage() {
   } | null>(null);
   const [editingInvId, setEditingInvId] = useState<string | null>(null);
   const [selectedInv, setSelectedInv] = useState<Investment | null>(null);
+  const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
 
   // Form states
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -630,14 +632,16 @@ export default function InvestmentsPage() {
             <span className="hidden sm:inline">{isSyncingQuotes || isSyncingOptions ? 'Atualizando...' : 'Atualizar'}</span>
           </Button>
 
-          {/* Import Button */}
+          {/* Import / Sync Button */}
           <Button
             variant="ghost"
             size="sm"
             onClick={() => setIsImportModalOpen(true)}
-            className="text-xs text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white"
+            className="text-xs text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white flex items-center gap-1"
+            title="Importar ou sincronizar carteira do Investidor10 sem duplicar ativos"
           >
-            Importar
+            <Icon name="sync" size="sm" />
+            <span>Importar / Sincronizar</span>
           </Button>
 
           {/* Proventos / Dividendos Button */}
@@ -693,6 +697,23 @@ export default function InvestmentsPage() {
       {loadError && (
         <div className="p-3 bg-red-100 dark:bg-red-950/40 text-red-700 dark:text-red-300 rounded-xl text-xs">
           {loadError}
+        </div>
+      )}
+
+      {syncFeedback && (
+        <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 rounded-xl text-xs flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Icon name="check_circle" size="sm" className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span className="font-medium">{syncFeedback}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSyncFeedback(null)}
+            className="text-emerald-600 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-200 p-0.5"
+            aria-label="Fechar aviso"
+          >
+            <Icon name="close" size="sm" />
+          </button>
         </div>
       )}
 
@@ -1775,13 +1796,28 @@ export default function InvestmentsPage() {
         </div>
       </Modal>
 
-      {/* Modal - Importador Investidor10 / CSV / IA */}
+      {/* Modal - Importador / Sincronizador Investidor10 / CSV / IA */}
       <ImportInvestmentsModal
         isOpen={isImportModalOpen}
         onClose={() => setIsImportModalOpen(false)}
         types={types}
-        onImportAssets={async (assets) => {
-          return await batchImportInvestments(assets);
+        existingInvestments={investments}
+        usdRate={usdRate}
+        onSyncAssets={async (payload) => {
+          const res = await syncInvestmentsFromImport(payload);
+          if (res.success) {
+            const parts: string[] = [];
+            if (res.created > 0) parts.push(`${res.created} ${res.created === 1 ? 'ativo novo' : 'ativos novos'}`);
+            if (res.updated > 0) parts.push(`${res.updated} ${res.updated === 1 ? 'posição atualizada' : 'posições atualizadas'}`);
+            if (res.removed > 0) parts.push(`${res.removed} ${res.removed === 1 ? 'ativo removido' : 'ativos removidos'}`);
+            if (res.quotesRefreshed > 0) parts.push(`${res.quotesRefreshed} ${res.quotesRefreshed === 1 ? 'cotação atualizada' : 'cotações atualizadas'}`);
+            setSyncFeedback(
+              parts.length > 0
+                ? `Sincronização concluída: ${parts.join(', ')}.`
+                : 'Sincronização concluída: nenhuma alteração pendente.'
+            );
+          }
+          return res;
         }}
       />
 

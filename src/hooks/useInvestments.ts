@@ -1,5 +1,10 @@
 import { useState, useEffect, useCallback } from 'react';
 import { createClient } from '@/lib/supabase/client';
+import type {
+  SyncDiffItem,
+  SyncExecutionPayload,
+  SyncExecutionResult
+} from '@/lib/investments/investidor10Sync';
 
 export type InvestmentType = {
   id: string;
@@ -409,7 +414,71 @@ export function useInvestments() {
     }
   };
 
-  // Batch import from Investidor10 or AI Scan
+  const resolveInvestmentTypeId = useCallback((rawType?: string, ticker?: string): string | null => {
+    const t = (rawType || '').toLowerCase().trim();
+    const tick = (ticker || '').toUpperCase().trim();
+    const usdEtfs = ['IVV', 'VXUS', 'TFLO', 'VOO', 'QQQ', 'VT', 'SCHD', 'SPY', 'BND', 'VTI'];
+
+    if (t.includes('intern') || (!t && usdEtfs.includes(tick))) {
+      const match =
+        types.find(it => it.name.toLowerCase().includes('intern')) ||
+        types.find(it => it.name.toLowerCase().includes('etf'));
+      if (match) return match.id;
+    }
+
+    if (t.includes('etf')) {
+      const match =
+        types.find(it => it.name.toLowerCase() === 'etfs') ||
+        types.find(it => it.name.toLowerCase().includes('etf') && !it.name.toLowerCase().includes('intern')) ||
+        types.find(it => it.name.toLowerCase().includes('etf'));
+      if (match) return match.id;
+    }
+
+    if (t.includes('fii') || t.includes('imob')) {
+      const match = types.find(it => it.name.toLowerCase().includes('fii'));
+      if (match) return match.id;
+    }
+
+    if (t.includes('ação') || t.includes('acoes') || t.includes('ações') || t.includes('stock')) {
+      const match = types.find(it => it.name.toLowerCase().includes('ações') || it.name.toLowerCase().includes('acoes'));
+      if (match) return match.id;
+    }
+
+    if (t.includes('tesouro')) {
+      const match = types.find(it => it.name.toLowerCase().includes('tesouro'));
+      if (match) return match.id;
+    }
+
+    if (t.includes('cripto') || t.includes('crypto') || t.includes('bitcoin') || t.includes('btc') || t.includes('eth')) {
+      const match = types.find(it => it.name.toLowerCase().includes('cripto'));
+      if (match) return match.id;
+    }
+
+    if (t.includes('previd') || t.includes('pgbl') || t.includes('vgbl') || t.includes('prev') || t.includes('pension')) {
+      const match = types.find(it => it.name.toLowerCase().includes('previd'));
+      if (match) return match.id;
+    }
+
+    if (t.includes('renda fixa') || t.includes('cdb') || t.includes('lci') || t.includes('lca') || t.includes('cra') || t.includes('cri') || t.includes('fundo')) {
+      const match = types.find(it => it.name.toLowerCase().includes('renda fixa'));
+      if (match) return match.id;
+    }
+
+    if (!t) {
+      if (tick.endsWith('11')) {
+        const match = types.find(it => it.name.toLowerCase().includes('fii'));
+        if (match) return match.id;
+      }
+      if (/^[A-Z]{4}\d[A-Z]?$/.test(tick)) {
+        const match = types.find(it => it.name.toLowerCase().includes('ações') || it.name.toLowerCase().includes('acoes'));
+        if (match) return match.id;
+      }
+    }
+
+    return types[0]?.id || null;
+  }, [types]);
+
+  // Batch import from Investidor10 or AI Scan (legacy append mode)
   const batchImportInvestments = async (assets: {
     ticker?: string;
     name: string;
@@ -419,6 +488,7 @@ export function useInvestments() {
     averagePrice: number;
     totalInvested: number;
     currentPrice?: number;
+    currentBalance?: number;
     institution?: string;
   }[]): Promise<boolean> => {
     setError(null);
@@ -434,48 +504,8 @@ export function useInvestments() {
 
       if (!profile) throw new Error('Perfil não encontrado');
 
-      // Helper to map type string to existing investment_type UUID
-      const getTypeId = (rawType?: string, ticker?: string): string | null => {
-        const t = (rawType || '').toLowerCase();
-        const tick = (ticker || '').toUpperCase();
-
-        if (t.includes('intern') || ['IVV', 'VXUS', 'TFLO', 'VOO', 'QQQ', 'VT', 'SCHD'].includes(tick)) {
-          const match = types.find(it => it.name.toLowerCase().includes('intern') || it.name.toLowerCase().includes('etf'));
-          if (match) return match.id;
-        }
-        if (t.includes('fii') || t.includes('imob') || tick.endsWith('11')) {
-          const match = types.find(it => it.name.toLowerCase().includes('fii'));
-          if (match) return match.id;
-        }
-        if (t.includes('ação') || t.includes('acoes') || t.includes('stock')) {
-          const match = types.find(it => it.name.toLowerCase().includes('ações') || it.name.toLowerCase().includes('acoes'));
-          if (match) return match.id;
-        }
-        if (t.includes('renda fixa') || t.includes('cdb') || t.includes('lci') || t.includes('lca') || t.includes('cra') || t.includes('cri')) {
-          const match = types.find(it => it.name.toLowerCase().includes('renda fixa'));
-          if (match) return match.id;
-        }
-        if (t.includes('tesouro')) {
-          const match = types.find(it => it.name.toLowerCase().includes('tesouro'));
-          if (match) return match.id;
-        }
-        if (t.includes('cripto') || t.includes('crypto') || t.includes('bitcoin') || t.includes('btc') || t.includes('eth')) {
-          const match = types.find(it => it.name.toLowerCase().includes('cripto'));
-          if (match) return match.id;
-        }
-        if (t.includes('previd') || t.includes('pgbl') || t.includes('vgbl') || t.includes('prev') || t.includes('pension')) {
-          const match = types.find(it => it.name.toLowerCase().includes('previd'));
-          if (match) return match.id;
-        }
-        if (t.includes('etf')) {
-          const match = types.find(it => it.name.toLowerCase().includes('etf'));
-          if (match) return match.id;
-        }
-        return types[0]?.id || null;
-      };
-
       for (const item of assets) {
-        const resolvedTypeId = getTypeId(item.type, item.ticker);
+        const resolvedTypeId = resolveInvestmentTypeId(item.type, item.ticker);
         const resolvedName = item.name || item.ticker || 'Novo Ativo';
         const total = item.totalInvested > 0 ? item.totalInvested : item.quantity * item.averagePrice;
         const avg = item.averagePrice > 0 ? item.averagePrice : (item.quantity > 0 ? total / item.quantity : 0);
@@ -546,6 +576,247 @@ export function useInvestments() {
       console.error('Error batch importing investments:', err);
       setError(err.message || 'Erro ao importar carteira');
       return false;
+    }
+  };
+
+  // Intelligent diff-based synchronization from Investidor10 / CSV / AI
+  const syncInvestmentsFromImport = async (payload: SyncExecutionPayload): Promise<SyncExecutionResult> => {
+    setError(null);
+    let created = 0;
+    let updated = 0;
+    let removed = 0;
+    let quotesRefreshed = 0;
+    let skipped = 0;
+
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) throw new Error('Usuário não autenticado');
+
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('family_id')
+        .eq('id', user.id)
+        .single() as any;
+
+      if (!profile) throw new Error('Perfil não encontrado');
+
+      const syncDate = payload.syncDate || new Date().toISOString().split('T')[0];
+
+      if (payload.mode === 'append') {
+        const ok = await batchImportInvestments(payload.items);
+        return {
+          success: ok,
+          created: ok ? payload.items.filter(i => !i.existingId).length : 0,
+          updated: ok ? payload.items.filter(i => Boolean(i.existingId)).length : 0,
+          removed: 0,
+          quotesRefreshed: 0,
+          skipped: 0,
+          error: ok ? undefined : 'Erro ao importar ativos no modo somar.'
+        };
+      }
+
+      const insertNewAsset = async (item: SyncDiffItem) => {
+        const resolvedTypeId = resolveInvestmentTypeId(item.type, item.ticker);
+        const resolvedName = item.name || item.ticker || 'Novo Ativo';
+        const total = item.totalInvested > 0 ? Number(item.totalInvested.toFixed(2)) : Number((item.quantity * item.averagePrice).toFixed(2));
+        const avg = item.averagePrice > 0 ? item.averagePrice : (item.quantity > 0 ? total / item.quantity : 0);
+        const cleanTicker = item.ticker ? item.ticker.toUpperCase().trim() : null;
+        const isUsd = item.currency === 'USD' || (cleanTicker && ['IVV', 'VXUS', 'TFLO', 'VOO', 'QQQ', 'VT', 'SCHD'].includes(cleanTicker));
+        const currency = isUsd ? 'USD' : (item.currency || 'BRL');
+
+        const { data: newInv, error: insErr } = await (supabase
+          .from('investments')
+          .insert({
+            family_id: profile.family_id,
+            user_id: user.id,
+            type_id: resolvedTypeId,
+            name: resolvedName,
+            ticker: cleanTicker,
+            currency,
+            quantity: item.quantity,
+            average_price: avg,
+            current_price: item.currentPrice || avg,
+            current_balance: item.currentBalance || total,
+            total_invested: total,
+            institution: item.institution || (isUsd ? 'Internacional' : 'Investidor10'),
+            notes: 'Importado do Investidor10'
+          } as any)
+          .select('id')
+          .single() as any);
+
+        if (insErr) throw insErr;
+
+        if (newInv && total > 0) {
+          const { error: entryErr } = await (supabase.from('investment_entries') as any).insert({
+            investment_id: newInv.id,
+            user_id: user.id,
+            type: 'aporte',
+            amount: total,
+            currency,
+            quantity: item.quantity,
+            unit_price: avg,
+            fees: 0,
+            date: syncDate,
+            notes: 'Posição Inicial (Investidor10)'
+          });
+          if (entryErr) throw entryErr;
+        }
+
+        if (newInv && (item.currentPrice || item.currentBalance)) {
+          const marketPatch: Record<string, any> = {};
+          if (item.currentPrice && item.currentPrice > 0) marketPatch.current_price = item.currentPrice;
+          if (item.currentBalance && item.currentBalance > 0) marketPatch.current_balance = item.currentBalance;
+          if (Object.keys(marketPatch).length > 0) {
+            await (supabase.from('investments') as any).update(marketPatch).eq('id', newInv.id);
+          }
+        }
+
+        created++;
+      };
+
+      const reconcileExistingPosition = async (item: SyncDiffItem, existing: Investment) => {
+        const total = item.totalInvested > 0 ? Number(item.totalInvested.toFixed(2)) : Number((item.quantity * item.averagePrice).toFixed(2));
+        const avg = item.averagePrice > 0 ? item.averagePrice : (item.quantity > 0 ? total / item.quantity : 0);
+        const currency = existing.currency || item.currency || 'BRL';
+
+        // Preserve all dividend/rendimento entries; replace only aporte/resgate entries
+        const { error: delErr } = await (supabase.from('investment_entries') as any)
+          .delete()
+          .eq('investment_id', existing.id)
+          .in('type', ['aporte', 'resgate']);
+
+        if (delErr) throw delErr;
+
+        if (total > 0) {
+          const prevQty = item.existingQuantity !== undefined ? item.existingQuantity : (Number(existing.quantity) || 0);
+          const { error: entryErr } = await (supabase.from('investment_entries') as any).insert({
+            investment_id: existing.id,
+            user_id: user.id,
+            type: 'aporte',
+            amount: total,
+            currency,
+            quantity: item.quantity,
+            unit_price: avg,
+            fees: 0,
+            date: syncDate,
+            notes: `Posição atualizada via Investidor10 (${prevQty} → ${item.quantity})`
+          });
+          if (entryErr) throw entryErr;
+        }
+
+        const invPatch: Record<string, any> = {
+          quantity: item.quantity,
+          average_price: avg,
+          total_invested: total
+        };
+        if (item.currentPrice && item.currentPrice > 0) invPatch.current_price = item.currentPrice;
+        if (item.currentBalance && item.currentBalance > 0) invPatch.current_balance = item.currentBalance;
+
+        const { error: updErr } = await (supabase.from('investments') as any)
+          .update(invPatch)
+          .eq('id', existing.id);
+
+        if (updErr) throw updErr;
+        updated++;
+      };
+
+      for (const item of payload.items) {
+        if (item.action === 'unchanged') {
+          skipped++;
+          continue;
+        }
+
+        const existing = item.existingId ? investments.find(i => i.id === item.existingId) : undefined;
+
+        if (item.action === 'new' || !existing) {
+          await insertNewAsset(item);
+          continue;
+        }
+
+        const total = item.totalInvested > 0 ? Number(item.totalInvested.toFixed(2)) : Number((item.quantity * item.averagePrice).toFixed(2));
+        const avg = item.averagePrice > 0 ? item.averagePrice : (item.quantity > 0 ? total / item.quantity : 0);
+        const currency = existing.currency || item.currency || 'BRL';
+
+        if (item.action === 'aporte') {
+          const hasResgateEntries = (existing.entries || []).some(e => e.type === 'resgate');
+          if (!hasResgateEntries && item.deltaTotalInvested > 0.01) {
+            const { error: entryErr } = await (supabase.from('investment_entries') as any).insert({
+              investment_id: existing.id,
+              user_id: user.id,
+              type: 'aporte',
+              amount: Number(item.deltaTotalInvested.toFixed(2)),
+              currency,
+              quantity: item.deltaQuantity > 0 ? Number(item.deltaQuantity.toFixed(8)) : 0,
+              unit_price: item.impliedUnitPrice && item.impliedUnitPrice > 0 ? item.impliedUnitPrice : avg,
+              fees: 0,
+              date: syncDate,
+              notes: 'Aporte sincronizado (Investidor10)'
+            });
+            if (entryErr) throw entryErr;
+
+            const marketPatch: Record<string, any> = {};
+            if (item.currentPrice && item.currentPrice > 0) marketPatch.current_price = item.currentPrice;
+            if (item.currentBalance && item.currentBalance > 0) marketPatch.current_balance = item.currentBalance;
+            if (Object.keys(marketPatch).length > 0) {
+              await (supabase.from('investments') as any).update(marketPatch).eq('id', existing.id);
+            }
+            updated++;
+          } else {
+            await reconcileExistingPosition(item, existing);
+          }
+        } else {
+          // 'resgate' or 'ajuste'
+          await reconcileExistingPosition(item, existing);
+        }
+      }
+
+      // Silent market price/balance refresh for unchanged items
+      for (const item of payload.unchangedQuotes || []) {
+        if (!item.existingId) continue;
+        const marketPatch: Record<string, any> = {};
+        if (item.currentPrice && item.currentPrice > 0) marketPatch.current_price = item.currentPrice;
+        if (item.currentBalance && item.currentBalance > 0) marketPatch.current_balance = item.currentBalance;
+        if (Object.keys(marketPatch).length > 0) {
+          const { error: quoteErr } = await (supabase.from('investments') as any)
+            .update(marketPatch)
+            .eq('id', item.existingId);
+          if (!quoteErr) {
+            quotesRefreshed++;
+          }
+        }
+      }
+
+      // Opt-in removal for assets explicitly checked by user
+      for (const idToRemove of payload.removeIds || []) {
+        await (supabase.from('investment_entries') as any).delete().eq('investment_id', idToRemove);
+        const { error: delErr } = await (supabase.from('investments') as any).delete().eq('id', idToRemove);
+        if (!delErr) {
+          removed++;
+        }
+      }
+
+      await refreshData();
+      return {
+        success: true,
+        created,
+        updated,
+        removed,
+        quotesRefreshed,
+        skipped
+      };
+    } catch (err: any) {
+      console.error('Error syncing investments:', err);
+      const msg = err.message || 'Erro ao sincronizar carteira';
+      setError(msg);
+      return {
+        success: false,
+        created,
+        updated,
+        removed,
+        quotesRefreshed,
+        skipped,
+        error: msg
+      };
     }
   };
 
@@ -632,6 +903,7 @@ export function useInvestments() {
     addInvestmentEntry,
     deleteInvestmentEntry,
     batchImportInvestments,
+    syncInvestmentsFromImport,
     batchImportDividends
   };
 }
